@@ -12,10 +12,15 @@ export default function DashboardPage() {
   const { user } = useAuth();
   const privileged = hasPermission(user?.role, "reports:cost");
   const [revision, refresh] = useState(0);
+  const [search, setSearch] = useState("");
   const dashboard = useReport<Dashboard>(privileged ? "/reports/dashboard" : null, revision);
   const stock = useReport<LowStock[]>(privileged ? null : "/reports/low-stock", revision);
   const data = dashboard?.data;
   const rows = data?.lowStockProducts ?? stock?.data;
+  const term = search.trim().toLowerCase();
+  const matches = term ? rows?.filter(product =>
+    product.name.toLowerCase().includes(term) || product.sku.toLowerCase().includes(term)
+  ) : rows;
   const error = dashboard?.error ?? stock?.error;
 
   return <main className="space-y-5 text-slate-900">
@@ -50,7 +55,18 @@ export default function DashboardPage() {
           <li key={product.id} className="flex items-center justify-between gap-4 py-2"><span>{product.name}<small className="block text-slate-500">{product.sku}</small></span><strong>{totalQuantitySold}</strong></li>)}</ol> : <p className="mt-3">No completed sales yet.</p>}
       </section>
     </>}
-    {rows && <section className={panel}><h2 className={heading}>Low-stock products</h2><LowStockTable rows={rows} /></section>}
+    {rows && matches && <section className={panel}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className={heading}>Low-stock products</h2>
+        <input type="search" aria-label="Search low-stock products by name or SKU"
+          placeholder="Search by product name or SKU" value={search}
+          onChange={event => setSearch(event.target.value)}
+          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:w-72" />
+      </div>
+      {term && rows.length > 0 && matches.length === 0
+        ? <p role="status" className="mt-3 text-sm text-slate-600">No low-stock products match your search.</p>
+        : <LowStockTable rows={matches} />}
+    </section>}
     {data && <section className={panel}><h2 className={heading}>Recent stock movements</h2><MovementTable rows={data.recentMovements} /></section>}
   </main>;
 }

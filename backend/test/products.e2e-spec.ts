@@ -299,6 +299,25 @@ describe('Products (e2e)', () => {
     expect(history.body).toHaveLength(2);
   });
 
+  it('enforces category permissions from creation through archive and restore', async () => {
+    const api = request(app.getHttpServer());
+    const create = (token: string) => api.post('/categories').set('Authorization', 'Bearer ' + token)
+      .send({ name: 'Role workflow ' + testId });
+    await create(staffToken).expect(403);
+    const category = await create(managerToken).expect(201);
+    const url = '/categories/' + category.body.id;
+    const patch = (token: string, suffix = '') =>
+      api.patch(url + suffix).set('Authorization', 'Bearer ' + token);
+    await patch(staffToken).send({ description: 'Staff edit' }).expect(403);
+    await patch(managerToken).send({ description: 'Verified by manager' }).expect(200);
+    for (const action of ['/deactivate', '/activate']) {
+      for (const token of [managerToken, staffToken]) await patch(token, action).expect(403);
+      await patch(adminToken, action).expect(200);
+    }
+    const result = await api.get(url).set('Authorization', 'Bearer ' + staffToken).expect(200);
+    expect(result.body).toMatchObject({ isActive: true, description: 'Verified by manager' });
+  });
+
   it('should deny MANAGER from deactivating a product', async () => {
     const created = await createProduct().expect(201);
 

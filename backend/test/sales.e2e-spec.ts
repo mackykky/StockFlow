@@ -417,6 +417,51 @@ describe('Sales (e2e)', () => {
     expect(csv.text).not.toContain('PURCHASE');
   });
 
+  it('reconciles checkout, reorder threshold, reports and deactivation across roles', async () => {
+    const api = request(app.getHttpServer());
+    const read = (path: string, token: string) =>
+      api.get(path).set('Authorization', 'Bearer ' + token);
+    const { body: product } = await createProduct({ sellingPrice: 100, reorderLevel: 3 }).expect(201);
+    expect(product.stockQuantity).toBe(0);
+    await createMovement(product.id, 10).expect(201);
+    const before = (await read('/reports/dashboard', managerToken).expect(200)).body;
+    const sell = (quantity: number) => createSale([{ productId: product.id, quantity }], staffToken);
+    const receipt = (await sell(7).expect(201)).body.sale;
+    expect(Number(receipt.total)).toBe(700);
+    await sell(4).expect(400);
+    const after = (await read('/reports/dashboard', managerToken).expect(200)).body;
+    expect(after.sales.todayCount).toBe(before.sales.todayCount + 1);
+    expect(Number(after.sales.todayTotal)).toBe(Number(before.sales.todayTotal) + 700);
+    expect(after.lowStockProducts).toContainEqual(expect.objectContaining({
+      id: product.id, stockQuantity: 3, reorderLevel: 3,
+    }));
+    const csv = await read('/reports/stock-movements/export?productId=' + product.id, staffToken).expect(200);
+    const lines = csv.text.trim().split(/\r?\n/);
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toContain(product.sku + ',Sales E2E Product,SALE,7,3,');
+    expect(lines[2]).toContain(product.sku + ',Sales E2E Product,PURCHASE,10,10,');
+    await api.patch('/products/' + product.id + '/deactivate').set('Authorization', 'Bearer ' + adminToken).expect(200);
+    await sell(1).expect(400);
+    expect((await getProduct(product.id).expect(200)).body.stockQuantity).toBe(3);
+    for (const path of ['/reports/dashboard', '/reports/inventory-summary', '/reports/inventory-summary/export']) {
+      await read(path, staffToken).expect(403);
+      await read(path, managerToken).expect(200);
+      await read(path, adminToken).expect(200);
+    }
+  });
+
+  it('allows only one checkout to buy the last unit', async () => {
+    const { body: product } = await createProduct().expect(201);
+    await createMovement(product.id, 1).expect(201);
+    const items = [{ productId: product.id, quantity: 1 }];
+    const results = await Promise.all([createSale(items, managerToken), createSale(items, staffToken)]);
+    expect(results.map(response => response.status).sort()).toEqual([201, 400]);
+    expect((await getProduct(product.id).expect(200)).body.stockQuantity).toBe(0);
+    const history = (await getMovements(product.id).expect(200)).body;
+    expect(history).toHaveLength(2);
+    expect(history).toContainEqual(expect.objectContaining({ type: 'SALE', quantity: 1, quantityAfter: 0 }));
+  });
+
   it('should return 404 for a nonexistent sale', async () => {
     await request(app.getHttpServer())
       .get('/sales/999999999')
